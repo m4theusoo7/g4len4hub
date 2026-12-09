@@ -1,20 +1,17 @@
--- Auto Lightning Bolt (Missão Electric - Update 30+)
--- Compatível com Delta Executor
-
+-- Auto Lightning Bolt (Corrigido - Ignora Nuvens Amarelas)
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
-local RunService = game:GetService("RunService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local LocalPlayer = Players.LocalPlayer
-local TWEEN_SPEED = 250 -- Velocidade segura para evitar rubberband/kick
+local TWEEN_SPEED = 250
 
--- Função para verificar se já pegou o item no inventário
 local function TemLightningBolt()
     for _, container in ipairs({LocalPlayer.Backpack, LocalPlayer.Character}) do
         if container then
             for _, item in ipairs(container:GetChildren()) do
-                if item.Name:lower():find("lightning") or item.Name:lower():find("bolt") or item.Name:lower():find("raio") then
+                local n = item.Name:lower()
+                if n:find("lightning") or n:find("bolt") or n:find("raio") then
                     return true
                 end
             end
@@ -23,24 +20,19 @@ local function TemLightningBolt()
     return false
 end
 
--- Função para equipar a arma/estilo de luta principal
 local function EquiparArma()
     local char = LocalPlayer.Character
     local bp = LocalPlayer.Backpack
-    if not char or not bp then return end
-    
-    -- Se já estiver segurando algo, mantém
-    if char:FindFirstChildOfClass("Tool") then return end
+    if not char or not bp or char:FindFirstChildOfClass("Tool") then return end
     
     for _, tool in ipairs(bp:GetChildren()) do
-        if tool:IsA("Tool") and (tool.ToolTip == "Melee" or tool.ToolTip == "Sword" or tool.Name:find("Combat") or tool.Name:find("Dark Step") or tool.Name:find("Saber")) then
+        if tool:IsA("Tool") and (tool.ToolTip == "Melee" or tool.ToolTip == "Sword" or tool.Name:find("Dark Step") or tool.Name:find("Saber")) then
             char.Humanoid:EquipTool(tool)
             break
         end
     end
 end
 
--- Simula clique/ataque M1
 local function Atacar()
     pcall(function()
         VirtualInputManager:SendMouseButtonEvent(500, 500, 0, true, game, 1)
@@ -49,32 +41,24 @@ local function Atacar()
     end)
 end
 
--- Identifica se uma BasePart é uma nuvem escura/tempestuosa
+-- Filtro rigoroso: SOMENTE nuvens cinza-escuras / pretas (bloqueia amarelo/branco)
 local function EhNuvemEscura(obj)
     if not obj:IsA("BasePart") then return false end
     local nome = obj.Name:lower()
     
-    -- Filtra pelo nome comum de nuvens de evento/tempestade
-    local nomeValido = nome:find("cloud") or nome:find("storm") or nome:find("dark") or nome:find("lightning") or nome:find("thunder")
+    local nomeValido = nome:find("cloud") or nome:find("storm") or nome:find("dark") or nome:find("thunder")
     if not nomeValido then return false end
 
-    -- Verifica se tem efeito de raio/luz/partícula (sinal da nuvem carregada)
-    local temEfeito = false
-    for _, desc in ipairs(obj:GetDescendants()) do
-        if desc:IsA("PointLight") or desc:IsA("ParticleEmitter") or desc:IsA("Beam") or desc:IsA("Sound") then
-            temEfeito = true
-            break
-        end
+    local c = obj.Color
+    -- Bloqueia nuvens amarelas/douradas (onde R e G são altos) e nuvens brancas
+    if c.R > 0.45 or c.G > 0.45 or c.B > 0.50 then
+        return false
     end
 
-    -- Verifica se a cor é cinza-escura (R, G, B baixos)
-    local c = obj.Color
-    local corEscura = (c.R < 0.45 and c.G < 0.45 and c.B < 0.5)
-
-    return temEfeito or corEscura
+    -- Garante que os 3 canais (R, G, B) sejam escuros/acinzentados
+    return (c.R <= 0.45 and c.G <= 0.45 and c.B <= 0.50)
 end
 
--- Procura a nuvem escura mais próxima em Skylands
 local function BuscarNuvemAlvo()
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -84,14 +68,11 @@ local function BuscarNuvemAlvo()
     local menorDistancia = math.huge
 
     for _, obj in ipairs(workspace:GetDescendants()) do
-        if EhNuvemEscura(obj) and obj.Transparency < 0.9 then
-            -- Restringe à região alta (Skylands fica acima de Y = 400)
-            if obj.Position.Y > 350 then
-                local dist = (obj.Position - hrp.Position).Magnitude
-                if dist < menorDistancia then
-                    menorDistancia = dist
-                    maisProxima = obj
-                end
+        if EhNuvemEscura(obj) and obj.Transparency < 0.85 and obj.Position.Y > 350 then
+            local dist = (obj.Position - hrp.Position).Magnitude
+            if dist < menorDistancia then
+                menorDistancia = dist
+                maisProxima = obj
             end
         end
     end
@@ -99,13 +80,12 @@ local function BuscarNuvemAlvo()
     return maisProxima
 end
 
--- Loop principal
-print("[Auto-Electric] Iniciando busca por nuvem escura em Skylands...")
+print("[Auto-Electric] Buscando apenas nuvens ESCURAS (ignorando amarelas)...")
 
 task.spawn(function()
     while task.wait(0.3) do
         if TemLightningBolt() then
-            print("[Auto-Electric] Lightning Bolt coletado! Vá falar com o Cientista Maluco.")
+            print("[Auto-Electric] Lightning Bolt coletado! Volte ao Cientista Maluco.")
             break
         end
 
@@ -115,23 +95,21 @@ task.spawn(function()
 
         local nuvem = BuscarNuvemAlvo()
         if nuvem and nuvem.Parent then
-            -- Desativa gravidade temporariamente para não cair entre nuvens
             hrp.Velocity = Vector3.zero
-            
             local dist = (nuvem.Position - hrp.Position).Magnitude
-            if dist > 8 then
-                local tempo = dist / TWEEN_SPEED
-                local tween = TweenService:Create(hrp, TweenInfo.new(tempo, Enum.EasingStyle.Linear), {CFrame = nuvem.CFrame})
+            
+            if dist > 6 then
+                local tween = TweenService:Create(hrp, TweenInfo.new(dist / TWEEN_SPEED, Enum.EasingStyle.Linear), {CFrame = nuvem.CFrame})
                 tween:Play()
                 tween.Completed:Wait()
             else
-                -- Encosta e ataca a nuvem
+                -- Atravessa o centro da nuvem escura e ataca
                 hrp.CFrame = nuvem.CFrame
                 EquiparArma()
                 Atacar()
             end
         else
-            -- Sobe para o centro aéreo de Skylands para aguardar o spawn
+            -- Fica pairando em Skylands aguardando uma nuvem escura spawnar
             local posEspera = Vector3.new(-4900, 850, -2600)
             if (posEspera - hrp.Position).Magnitude > 50 then
                 local dist = (posEspera - hrp.Position).Magnitude
