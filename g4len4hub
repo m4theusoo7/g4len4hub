@@ -1,124 +1,186 @@
--- Auto Lightning Bolt (Corrigido - Ignora Nuvens Amarelas)
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local VirtualUser = game:GetService("VirtualUser")
 local VirtualInputManager = game:GetService("VirtualInputManager")
+local Workspace = game:GetService("Workspace")
 
 local LocalPlayer = Players.LocalPlayer
-local TWEEN_SPEED = 250
 
-local function TemLightningBolt()
-    for _, container in ipairs({LocalPlayer.Backpack, LocalPlayer.Character}) do
-        if container then
-            for _, item in ipairs(container:GetChildren()) do
-                local n = item.Name:lower()
-                if n:find("lightning") or n:find("bolt") or n:find("raio") then
-                    return true
-                end
-            end
-        end
-    end
-    return false
+-- Centro aproximado de Skylands para filtrar objetos apenas dessa região
+local SKYLANDS_CENTER = Vector3.new(-5050, 850, -2500)
+local SEARCH_RADIUS = 2800
+
+local _G_AutoCloud = true
+
+local function GetChar()
+	local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+	return char, char:WaitForChild("HumanoidRootPart"), char:WaitForChild("Humanoid")
 end
 
-local function EquiparArma()
-    local char = LocalPlayer.Character
-    local bp = LocalPlayer.Backpack
-    if not char or not bp or char:FindFirstChildOfClass("Tool") then return end
-    
-    for _, tool in ipairs(bp:GetChildren()) do
-        if tool:IsA("Tool") and (tool.ToolTip == "Melee" or tool.ToolTip == "Sword" or tool.Name:find("Dark Step") or tool.Name:find("Saber")) then
-            char.Humanoid:EquipTool(tool)
-            break
-        end
-    end
+-- Equipa sua arma/estilo de luta principal automaticamente
+local function EquipBestWeapon()
+	local char = LocalPlayer.Character
+	if not char then return end
+	local equipped = char:FindFirstChildOfClass("Tool")
+	if equipped then return end
+
+	for _, tool in ipairs(LocalPlayer.Backpack:GetChildren()) do
+		if tool:IsA("Tool") and (tool.ToolTip == "Melee" or tool.ToolTip == "Sword" or tool.Name == "Combat") then
+			char.Humanoid:EquipTool(tool)
+			return
+		end
+	end
+	local fallback = LocalPlayer.Backpack:FindFirstChildOfClass("Tool")
+	if fallback then
+		char.Humanoid:EquipTool(fallback)
+	end
 end
 
-local function Atacar()
-    pcall(function()
-        VirtualInputManager:SendMouseButtonEvent(500, 500, 0, true, game, 1)
-        task.wait(0.05)
-        VirtualInputManager:SendMouseButtonEvent(500, 500, 0, false, game, 1)
-    end)
+-- Dispara clique básico (M1) e habilidades (Z, X, C) para causar dano máximo
+local function AttackTarget(targetPart)
+	EquipBestWeapon()
+
+	-- Clique rápido (M1)
+	pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:Button1Down(Vector2.new(640, 360))
+		task.wait(0.05)
+		VirtualUser:Button1Up(Vector2.new(640, 360))
+	end)
+
+	-- Dispara skills Z, X, C em ciclo leve para quebrar alvos com HP
+	for _, key in ipairs({Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C}) do
+		pcall(function()
+			VirtualInputManager:SendKeyEvent(true, key, false, game)
+			task.wait(0.03)
+			VirtualInputManager:SendKeyEvent(false, key, false, game)
+		end)
+	end
+
+	-- Também ativa TouchInterest caso a nuvem reaja a toque além de dano
+	local _, hrp = GetChar()
+	if hrp and targetPart and type(firetouchinterest) == "function" then
+		pcall(function()
+			firetouchinterest(hrp, targetPart, 0)
+			firetouchinterest(hrp, targetPart, 1)
+		end)
+	end
 end
 
--- Filtro rigoroso: SOMENTE nuvens cinza-escuras / pretas (bloqueia amarelo/branco)
-local function EhNuvemEscura(obj)
-    if not obj:IsA("BasePart") then return false end
-    local nome = obj.Name:lower()
-    
-    local nomeValido = nome:find("cloud") or nome:find("storm") or nome:find("dark") or nome:find("thunder")
-    if not nomeValido then return false end
+-- Verifica se um objeto é a nuvem negra dinâmica de Skylands
+local function IsDarkCloudTarget(obj)
+	if not obj or not obj.Parent then return false end
+	local full = obj:GetFullName()
 
-    local c = obj.Color
-    -- Bloqueia nuvens amarelas/douradas (onde R e G são altos) e nuvens brancas
-    if c.R > 0.45 or c.G > 0.45 or c.B > 0.50 then
-        return false
-    end
+	-- Ignora estruturas fixas do mapa, jogadores, baús e inimigos comuns
+	if string.find(full, "^Workspace%.Map%.")
+		or string.find(full, "^Workspace%.Characters%.")
+		or string.find(full, "^Workspace%.ChestModels%.")
+		or string.find(full, "^Workspace%.NPCs%.") then
+		return false
+	end
 
-    -- Garante que os 3 canais (R, G, B) sejam escuros/acinzentados
-    return (c.R <= 0.45 and c.G <= 0.45 and c.B <= 0.50)
+	local part = obj:IsA("BasePart") and obj or (obj:IsA("Model") and (obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")))
+	if not part then return false end
+
+	-- Precisa estar na área de Skylands
+	if (part.Position - SKYLANDS_CENTER).Magnitude > SEARCH_RADIUS then
+		return false
+	end
+
+	local nameLow = string.lower(full)
+	local hasCloudKeyword = string.find(nameLow, "cloud")
+		or string.find(nameLow, "storm")
+		or string.find(nameLow, "thunder")
+		or string.find(nameLow, "lightning")
+		or string.find(nameLow, "dark")
+		or string.find(nameLow, "nuvem")
+		or string.find(nameLow, "raio")
+
+	-- Caso 1: Tem nome relacionado a nuvem/tempestade/raio fora de Workspace.Map
+	if hasCloudKeyword then
+		return part
+	end
+
+	-- Caso 2: Objeto dinâmico grande e escuro que deu spawn fora de Enemies/Map
+	if not string.find(full, "^Workspace%.Enemies%.") then
+		local c = part.Color
+		local isDarkColor = (c.R < 0.35 and c.G < 0.35 and c.B < 0.4)
+		local hasParticles = part:FindFirstChildOfClass("ParticleEmitter") ~= nil or (part.Parent and part.Parent:FindFirstChildOfClass("ParticleEmitter") ~= nil)
+		if isDarkColor and (part.Size.Magnitude > 12 or hasParticles) then
+			return part
+		end
+	end
+
+	return false
 end
 
-local function BuscarNuvemAlvo()
-    local char = LocalPlayer.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not hrp then return nil end
-
-    local maisProxima = nil
-    local menorDistancia = math.huge
-
-    for _, obj in ipairs(workspace:GetDescendants()) do
-        if EhNuvemEscura(obj) and obj.Transparency < 0.85 and obj.Position.Y > 350 then
-            local dist = (obj.Position - hrp.Position).Magnitude
-            if dist < menorDistancia then
-                menorDistancia = dist
-                maisProxima = obj
-            end
-        end
-    end
-
-    return maisProxima
+local function FindActiveDarkCloud()
+	-- Primeiro verifica se é um modelo com Humanoid fora dos inimigos padrão
+	for _, v in ipairs(Workspace:GetDescendants()) do
+		if v:IsA("Model") or v:IsA("BasePart") then
+			local targetPart = IsDarkCloudTarget(v)
+			if targetPart then
+				-- Se o modelo tiver Humanoid, checa se ainda está vivo
+				local hum = (v:IsA("Model") and v:FindFirstChildOfClass("Humanoid"))
+					or (targetPart.Parent and targetPart.Parent:FindFirstChildOfClass("Humanoid"))
+				if not hum or hum.Health > 0 then
+					return targetPart, hum
+				end
+			end
+		end
+	end
+	return nil, nil
 end
 
-print("[Auto-Electric] Buscando apenas nuvens ESCURAS (ignorando amarelas)...")
+-- Noclip contínuo enquanto persegue a nuvem
+local noclipConn = RunService.Stepped:Connect(function()
+	if _G_AutoCloud and LocalPlayer.Character then
+		for _, p in ipairs(LocalPlayer.Character:GetDescendants()) do
+			if p:IsA("BasePart") then
+				p.CanCollide = false
+			end
+		end
+	end
+end)
+
+print("[AutoCloud] Radar ativo em Skylands! Aguardando nuvem negra aparecer...")
 
 task.spawn(function()
-    while task.wait(0.3) do
-        if TemLightningBolt() then
-            print("[Auto-Electric] Lightning Bolt coletado! Volte ao Cientista Maluco.")
-            break
-        end
+	while _G_AutoCloud do
+		local targetPart, targetHum = FindActiveDarkCloud()
 
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        if not hrp then continue end
+		if targetPart and targetPart.Parent then
+			print("[AutoCloud] Nuvem negra encontrada:", targetPart:GetFullName())
 
-        local nuvem = BuscarNuvemAlvo()
-        if nuvem and nuvem.Parent then
-            hrp.Velocity = Vector3.zero
-            local dist = (nuvem.Position - hrp.Position).Magnitude
-            
-            if dist > 6 then
-                local tween = TweenService:Create(hrp, TweenInfo.new(dist / TWEEN_SPEED, Enum.EasingStyle.Linear), {CFrame = nuvem.CFrame})
-                tween:Play()
-                tween.Completed:Wait()
-            else
-                -- Atravessa o centro da nuvem escura e ataca
-                hrp.CFrame = nuvem.CFrame
-                EquiparArma()
-                Atacar()
-            end
-        else
-            -- Fica pairando em Skylands aguardando uma nuvem escura spawnar
-            local posEspera = Vector3.new(-4900, 850, -2600)
-            if (posEspera - hrp.Position).Magnitude > 50 then
-                local dist = (posEspera - hrp.Position).Magnitude
-                local tween = TweenService:Create(hrp, TweenInfo.new(dist / TWEEN_SPEED, Enum.EasingStyle.Linear), {CFrame = CFrame.new(posEspera)})
-                tween:Play()
-                tween.Completed:Wait()
-            else
-                hrp.Velocity = Vector3.zero
-            end
-        end
-    end
+			while _G_AutoCloud and targetPart and targetPart.Parent and (not targetHum or targetHum.Health > 0) do
+				local _, hrp, myHum = GetChar()
+				if not hrp or myHum.Health <= 0 then break end
+
+				local dist = (hrp.Position - targetPart.Position).Magnitude
+				if dist > 45 then
+					-- Aproxima rapidamente com Tween suave
+					local tween = TweenService:Create(
+						hrp,
+						TweenInfo.new(dist / 350, Enum.EasingStyle.Linear),
+						{CFrame = targetPart.CFrame}
+					)
+					tween:Play()
+					task.wait(0.15)
+					tween:Cancel()
+				else
+					-- Cola dentro/no centro da nuvem e desfere danos contínuos
+					hrp.CFrame = targetPart.CFrame
+					AttackTarget(targetPart)
+					task.wait(0.12)
+				end
+			end
+
+			print("[AutoCloud] Nuvem quebrada ou desapareceu! Voltando a vigiar o ceu...")
+		end
+
+		task.wait(0.3)
+	end
+	if noclipConn then noclipConn:Disconnect() end
 end)
