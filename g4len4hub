@@ -1,186 +1,56 @@
-local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
-local RunService = game:GetService("RunService")
-local VirtualUser = game:GetService("VirtualUser")
-local VirtualInputManager = game:GetService("VirtualInputManager")
+local CoreGui = game:GetService("CoreGui")
 local Workspace = game:GetService("Workspace")
 
-local LocalPlayer = Players.LocalPlayer
+local ignore = {
+	["Map"] = true,
+	["Enemies"] = true,
+	["NPCs"] = true,
+	["ChestModels"] = true,
+	["Characters"] = true,
+	["Boats"] = true
+}
 
--- Centro aproximado de Skylands para filtrar objetos apenas dessa região
-local SKYLANDS_CENTER = Vector3.new(-5050, 850, -2500)
-local SEARCH_RADIUS = 2800
-
-local _G_AutoCloud = true
-
-local function GetChar()
-	local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-	return char, char:WaitForChild("HumanoidRootPart"), char:WaitForChild("Humanoid")
-end
-
--- Equipa sua arma/estilo de luta principal automaticamente
-local function EquipBestWeapon()
-	local char = LocalPlayer.Character
-	if not char then return end
-	local equipped = char:FindFirstChildOfClass("Tool")
-	if equipped then return end
-
-	for _, tool in ipairs(LocalPlayer.Backpack:GetChildren()) do
-		if tool:IsA("Tool") and (tool.ToolTip == "Melee" or tool.ToolTip == "Sword" or tool.Name == "Combat") then
-			char.Humanoid:EquipTool(tool)
-			return
+local found = {}
+for _, child in ipairs(Workspace:GetChildren()) do
+	if not ignore[child.Name] then
+		table.insert(found, "RAIZ: " .. child.Name .. " [" .. child.ClassName .. "]")
+		for _, sub in ipairs(child:GetDescendants()) do
+			if sub:IsA("BasePart") and sub.Position.Y > 600 then
+				table.insert(found, "  -> " .. sub:GetFullName() .. " | Y=" .. math.floor(sub.Position.Y))
+			end
 		end
 	end
-	local fallback = LocalPlayer.Backpack:FindFirstChildOfClass("Tool")
-	if fallback then
-		char.Humanoid:EquipTool(fallback)
-	end
 end
 
--- Dispara clique básico (M1) e habilidades (Z, X, C) para causar dano máximo
-local function AttackTarget(targetPart)
-	EquipBestWeapon()
-
-	-- Clique rápido (M1)
-	pcall(function()
-		VirtualUser:CaptureController()
-		VirtualUser:Button1Down(Vector2.new(640, 360))
-		task.wait(0.05)
-		VirtualUser:Button1Up(Vector2.new(640, 360))
-	end)
-
-	-- Dispara skills Z, X, C em ciclo leve para quebrar alvos com HP
-	for _, key in ipairs({Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C}) do
-		pcall(function()
-			VirtualInputManager:SendKeyEvent(true, key, false, game)
-			task.wait(0.03)
-			VirtualInputManager:SendKeyEvent(false, key, false, game)
-		end)
-	end
-
-	-- Também ativa TouchInterest caso a nuvem reaja a toque além de dano
-	local _, hrp = GetChar()
-	if hrp and targetPart and type(firetouchinterest) == "function" then
-		pcall(function()
-			firetouchinterest(hrp, targetPart, 0)
-			firetouchinterest(hrp, targetPart, 1)
-		end)
-	end
-end
-
--- Verifica se um objeto é a nuvem negra dinâmica de Skylands
-local function IsDarkCloudTarget(obj)
-	if not obj or not obj.Parent then return false end
-	local full = obj:GetFullName()
-
-	-- Ignora estruturas fixas do mapa, jogadores, baús e inimigos comuns
-	if string.find(full, "^Workspace%.Map%.")
-		or string.find(full, "^Workspace%.Characters%.")
-		or string.find(full, "^Workspace%.ChestModels%.")
-		or string.find(full, "^Workspace%.NPCs%.") then
-		return false
-	end
-
-	local part = obj:IsA("BasePart") and obj or (obj:IsA("Model") and (obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")))
-	if not part then return false end
-
-	-- Precisa estar na área de Skylands
-	if (part.Position - SKYLANDS_CENTER).Magnitude > SEARCH_RADIUS then
-		return false
-	end
-
-	local nameLow = string.lower(full)
-	local hasCloudKeyword = string.find(nameLow, "cloud")
-		or string.find(nameLow, "storm")
-		or string.find(nameLow, "thunder")
-		or string.find(nameLow, "lightning")
-		or string.find(nameLow, "dark")
-		or string.find(nameLow, "nuvem")
-		or string.find(nameLow, "raio")
-
-	-- Caso 1: Tem nome relacionado a nuvem/tempestade/raio fora de Workspace.Map
-	if hasCloudKeyword then
-		return part
-	end
-
-	-- Caso 2: Objeto dinâmico grande e escuro que deu spawn fora de Enemies/Map
-	if not string.find(full, "^Workspace%.Enemies%.") then
-		local c = part.Color
-		local isDarkColor = (c.R < 0.35 and c.G < 0.35 and c.B < 0.4)
-		local hasParticles = part:FindFirstChildOfClass("ParticleEmitter") ~= nil or (part.Parent and part.Parent:FindFirstChildOfClass("ParticleEmitter") ~= nil)
-		if isDarkColor and (part.Size.Magnitude > 12 or hasParticles) then
-			return part
-		end
-	end
-
-	return false
-end
-
-local function FindActiveDarkCloud()
-	-- Primeiro verifica se é um modelo com Humanoid fora dos inimigos padrão
-	for _, v in ipairs(Workspace:GetDescendants()) do
+-- Também verifica se a nuvem foi colocada dentro de Workspace.Map.Sky com Spawn dinâmico
+local sky = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Sky")
+if sky then
+	for _, v in ipairs(sky:GetChildren()) do
 		if v:IsA("Model") or v:IsA("BasePart") then
-			local targetPart = IsDarkCloudTarget(v)
-			if targetPart then
-				-- Se o modelo tiver Humanoid, checa se ainda está vivo
-				local hum = (v:IsA("Model") and v:FindFirstChildOfClass("Humanoid"))
-					or (targetPart.Parent and targetPart.Parent:FindFirstChildOfClass("Humanoid"))
-				if not hum or hum.Health > 0 then
-					return targetPart, hum
-				end
-			end
+			table.insert(found, "SKY: " .. v.Name .. " [" .. v.ClassName .. "]")
 		end
 	end
-	return nil, nil
 end
 
--- Noclip contínuo enquanto persegue a nuvem
-local noclipConn = RunService.Stepped:Connect(function()
-	if _G_AutoCloud and LocalPlayer.Character then
-		for _, p in ipairs(LocalPlayer.Character:GetDescendants()) do
-			if p:IsA("BasePart") then
-				p.CanCollide = false
-			end
-		end
-	end
-end)
+if CoreGui:FindFirstChild("CloudDebug") then CoreGui.CloudDebug:Destroy() end
+local sg = Instance.new("ScreenGui", CoreGui)
+sg.Name = "CloudDebug"
 
-print("[AutoCloud] Radar ativo em Skylands! Aguardando nuvem negra aparecer...")
+local lbl = Instance.new("TextLabel", sg)
+lbl.Size = UDim2.new(0, 520, 0, 320)
+lbl.Position = UDim2.new(0.5, -260, 0.2, 0)
+lbl.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+lbl.TextColor3 = Color3.fromRGB(0, 255, 140)
+lbl.TextXAlignment = Enum.TextXAlignment.Left
+lbl.TextYAlignment = Enum.TextYAlignment.Top
+lbl.TextWrapped = true
+lbl.TextSize = 13
+lbl.Text = (#found > 0) and table.concat(found, "\n") or "Nada dinamico encontrado acima de Y=600."
 
-task.spawn(function()
-	while _G_AutoCloud do
-		local targetPart, targetHum = FindActiveDarkCloud()
-
-		if targetPart and targetPart.Parent then
-			print("[AutoCloud] Nuvem negra encontrada:", targetPart:GetFullName())
-
-			while _G_AutoCloud and targetPart and targetPart.Parent and (not targetHum or targetHum.Health > 0) do
-				local _, hrp, myHum = GetChar()
-				if not hrp or myHum.Health <= 0 then break end
-
-				local dist = (hrp.Position - targetPart.Position).Magnitude
-				if dist > 45 then
-					-- Aproxima rapidamente com Tween suave
-					local tween = TweenService:Create(
-						hrp,
-						TweenInfo.new(dist / 350, Enum.EasingStyle.Linear),
-						{CFrame = targetPart.CFrame}
-					)
-					tween:Play()
-					task.wait(0.15)
-					tween:Cancel()
-				else
-					-- Cola dentro/no centro da nuvem e desfere danos contínuos
-					hrp.CFrame = targetPart.CFrame
-					AttackTarget(targetPart)
-					task.wait(0.12)
-				end
-			end
-
-			print("[AutoCloud] Nuvem quebrada ou desapareceu! Voltando a vigiar o ceu...")
-		end
-
-		task.wait(0.3)
-	end
-	if noclipConn then noclipConn:Disconnect() end
-end)
+local btn = Instance.new("TextButton", lbl)
+btn.Size = UDim2.new(0, 70, 0, 25)
+btn.Position = UDim2.new(1, -75, 0, 5)
+btn.Text = "X"
+btn.BackgroundColor3 = Color3.fromRGB(180, 40, 40)
+btn.TextColor3 = Color3.new(1, 1, 1)
+btn.MouseButton1Click:Connect(function() sg:Destroy() end)
