@@ -1,151 +1,70 @@
 local Players = game:GetService("Players")
-local TweenService = game:GetService("TweenService")
-local RunService = game:GetService("RunService")
-local VirtualUser = game:GetService("VirtualUser")
+local UserInputService = game:GetService("UserInputService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
-local Workspace = game:GetService("Workspace")
 
 local LocalPlayer = Players.LocalPlayer
-local _G_AutoCloudSkylands = true
 
-local function GetChar()
-	local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-	return char, char:WaitForChild("HumanoidRootPart"), char:WaitForChild("Humanoid")
-end
+-- Configuração dos intervalos (em segundos) entre cada skill do Water Kung Fu
+-- Ajuste esses valores se alguma skill estiver saindo cedo demais ou demorando
+local DELAY_Z_TO_X = 0.75 -- Tempo após o Z (Steam-Charged Fist) para soltar o X
+local DELAY_X_TO_C = 0.85 -- Tempo após o X (Deadly Shower) para soltar o C
+local COOLDOWN_COMBO = 1.5 -- Trava para evitar disparar duas vezes no mesmo aperto
 
-local function EquipBestWeapon()
+local isComboRunning = false
+_G.WaterKungFuCombo = true
+
+local function HasWaterKungFuEquipped()
 	local char = LocalPlayer.Character
-	if not char or char:FindFirstChildOfClass("Tool") then return end
-
-	for _, tool in ipairs(LocalPlayer.Backpack:GetChildren()) do
-		if tool:IsA("Tool") and (tool.ToolTip == "Melee" or tool.ToolTip == "Sword" or tool.Name == "Combat") then
-			char.Humanoid:EquipTool(tool)
-			return
-		end
+	if not char then return false end
+	local tool = char:FindFirstChildOfClass("Tool")
+	if tool and string.find(string.lower(tool.Name), "water kung fu") then
+		return true
 	end
-
-	local anyTool = LocalPlayer.Backpack:FindFirstChildOfClass("Tool")
-	if anyTool then
-		char.Humanoid:EquipTool(anyTool)
-	end
+	return false
 end
 
-local function HitAndTouch(targetPart)
-	EquipBestWeapon()
-
+local function PressSkill(keyCode, holdTime)
 	pcall(function()
-		VirtualUser:CaptureController()
-		VirtualUser:Button1Down(Vector2.new(640, 360))
-		task.wait(0.05)
-		VirtualUser:Button1Up(Vector2.new(640, 360))
+		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
+		task.wait(holdTime or 0.08)
+		VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
 	end)
-
-	for _, key in ipairs({Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C}) do
-		pcall(function()
-			VirtualInputManager:SendKeyEvent(true, key, false, game)
-			task.wait(0.03)
-			VirtualInputManager:SendKeyEvent(false, key, false, game)
-		end)
-	end
-
-	local _, hrp = GetChar()
-	if hrp and targetPart and type(firetouchinterest) == "function" then
-		pcall(function()
-			firetouchinterest(hrp, targetPart, 0)
-			firetouchinterest(hrp, targetPart, 1)
-		end)
-	end
 end
 
-local function IsCandidateCloud(part)
-	if not part or not part:IsA("BasePart") or not part.Parent then return false end
+local function RunWaterKungFuCombo()
+	if isComboRunning or not _G.WaterKungFuCombo then return end
+	if not HasWaterKungFuEquipped() then return end
 
-	local full = part:GetFullName()
-	if string.find(full, "^Workspace%.Enemies%.")
-		or string.find(full, "^Workspace%.ChestModels%.")
-		or string.find(full, "^Workspace%.NPCs%.")
-		or string.find(full, "^Workspace%.Characters%.")
-		or string.find(full, "^Workspace%.Map%.") then
-		return false
+	isComboRunning = true
+	print("[Water Kung Fu] Combo iniciado: Z -> X -> C")
+
+	-- O próprio aperto do usuário já ativou o Z, então aguardamos a execução dele
+	task.wait(DELAY_Z_TO_X)
+
+	-- Dispara o X (Deadly Shower)
+	if _G.WaterKungFuCombo and HasWaterKungFuEquipped() then
+		PressSkill(Enum.KeyCode.X, 0.1)
 	end
 
-	-- Nunca desce para a água
-	if part.Position.Y < 600 then return false end
+	task.wait(DELAY_X_TO_C)
 
-	-- Ignora nuvens brancas puras (0.97) e peças minúsculas
-	local c = part.Color
-	local brightness = (c.R + c.G + c.B) / 3
-	if brightness > 0.80 or part.Size.Magnitude < 25 then
-		return false
+	-- Dispara o C (Heavy Water Punch)
+	if _G.WaterKungFuCombo and HasWaterKungFuEquipped() then
+		PressSkill(Enum.KeyCode.C, 0.1)
 	end
 
-	-- Exige efeito (fumaça/faísca/luz/toque) ou nome de nuvem/tempestade/raio
-	local nLow = string.lower(part.Name)
-	local nameMatch = string.find(nLow, "cloud") or string.find(nLow, "storm") or string.find(nLow, "thunder") or string.find(nLow, "lightning") or string.find(nLow, "dark")
-
-	local hasEffect = false
-	for _, ch in ipairs(part:GetChildren()) do
-		if ch:IsA("ParticleEmitter") or ch:IsA("PointLight") or ch:IsA("TouchTransmitter") or ch:IsA("Beam") then
-			hasEffect = true
-			break
-		end
-	end
-
-	return nameMatch or hasEffect
+	task.wait(COOLDOWN_COMBO)
+	isComboRunning = false
 end
 
-local function FindCandidate()
-	local best, bestScore = nil, -1
-	for _, obj in ipairs(Workspace:GetDescendants()) do
-		if IsCandidateCloud(obj) then
-			local c = obj.Color
-			local darknessScore = (1 - ((c.R + c.G + c.B) / 3)) * 100 + obj.Size.Magnitude
-			if darknessScore > bestScore then
-				bestScore = darknessScore
-				best = obj
-			end
-		end
-	end
-	return best
-end
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	-- Ignora se estiver digitando no chat
+	if gameProcessed then return end
+	if not _G.WaterKungFuCombo then return end
 
-local noclipConn = RunService.Stepped:Connect(function()
-	if _G_AutoCloudSkylands and LocalPlayer.Character then
-		local hrp = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-		if hrp and hrp.Position.Y > 580 then
-			for _, p in ipairs(LocalPlayer.Character:GetDescendants()) do
-				if p:IsA("BasePart") then p.CanCollide = false end
-			end
-		end
+	if input.KeyCode == Enum.KeyCode.Z then
+		task.spawn(RunWaterKungFuCombo)
 	end
 end)
 
-print("[AutoCloud v3] Procurando alvos no céu (Y>600, não-brancos, S>=25)...")
-
-task.spawn(function()
-	while _G_AutoCloudSkylands do
-		local cloud = FindCandidate()
-		if cloud and cloud.Parent then
-			print(string.format("[AutoCloud v3] Indo em: %s | Y=%.0f | Cor=(%.2f,%.2f,%.2f)", cloud.Name, cloud.Position.Y, cloud.Color.R, cloud.Color.G, cloud.Color.B))
-
-			while _G_AutoCloudSkylands and cloud and cloud.Parent and cloud.Position.Y >= 600 do
-				local _, hrp, hum = GetChar()
-				if not hrp or hum.Health <= 0 then break end
-
-				local dist = (hrp.Position - cloud.Position).Magnitude
-				if dist > 35 then
-					local tw = TweenService:Create(hrp, TweenInfo.new(dist / 350, Enum.EasingStyle.Linear), {CFrame = cloud.CFrame})
-					tw:Play()
-					task.wait(0.15)
-					tw:Cancel()
-				else
-					hrp.CFrame = cloud.CFrame
-					HitAndTouch(cloud)
-					task.wait(0.12)
-				end
-			end
-		end
-		task.wait(0.35)
-	end
-	if noclipConn then noclipConn:Disconnect() end
-end)
+print("[Water Kung Fu] Script de combo carregado! Equipe o Water Kung Fu e aperte Z.")
