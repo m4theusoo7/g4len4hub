@@ -1,56 +1,56 @@
 local CoreGui = game:GetService("CoreGui")
 local Workspace = game:GetService("Workspace")
 
-local targetFolders = {"SeaEvents", "CutParts", "PortalBack"}
-local out = {}
-
-for _, folderName in ipairs(targetFolders) do
-	local folder = Workspace:FindFirstChild(folderName)
-	if folder then
-		table.insert(out, "[" .. folderName .. "] filhos: " .. #folder:GetChildren())
-		for _, desc in ipairs(folder:GetDescendants()) do
-			if desc:IsA("BasePart") or desc:IsA("Model") then
-				local pos = desc:IsA("BasePart") and string.format("(%.0f, %.0f, %.0f)", desc.Position.X, desc.Position.Y, desc.Position.Z) or ""
-				table.insert(out, "  • " .. desc.Name .. " [" .. desc.ClassName .. "] " .. pos)
-			end
-		end
-	end
-end
-
--- Também lista objetos fora das pastas conhecidas, ignorando _WorldOrigin e itens normais
-local ignoreRoot = {
+local skipNames = {
 	Camera = true, Map = true, Enemies = true, NPCs = true,
 	ChestModels = true, Characters = true, Boats = true,
 	FanArt = true, ActiveFishingSpots = true, SlappingMinigameFolder = true,
-	SeaBeasts = true, SeaEvents = true, CutParts = true, PortalBack = true,
-	_WorldOrigin = true
+	SeaBeasts = true, SeaEvents = true, PortalBack = true, _WorldOrigin = true
 }
 
-for _, child in ipairs(Workspace:GetChildren()) do
-	if not ignoreRoot[child.Name] then
-		table.insert(out, "[NOVO RAIZ] " .. child.Name .. " [" .. child.ClassName .. "]")
-		for _, sub in ipairs(child:GetDescendants()) do
-			if sub:IsA("BasePart") then
-				table.insert(out, string.format("  -> %s (%.0f, %.0f, %.0f)", sub.Name, sub.Position.X, sub.Position.Y, sub.Position.Z))
-			end
+local results = {}
+
+for _, obj in ipairs(Workspace:GetDescendants()) do
+	if obj:IsA("BasePart") and obj.Position.Y > 500 then
+		local full = obj:GetFullName()
+		local top = string.match(full, "^Workspace%.([^%.]+)")
+		if top and not skipNames[top] then
+			local c = obj.Color
+			table.insert(results, string.format(
+				"%s | Y=%d | Cor=(%.2f,%.2f,%.2f) | Tam=(%.0f,%.0f,%.0f)",
+				obj.Name,
+				math.floor(obj.Position.Y),
+				c.R, c.G, c.B,
+				obj.Size.X, obj.Size.Y, obj.Size.Z
+			))
 		end
 	end
 end
 
-if CoreGui:FindFirstChild("CloudHunterUI") then CoreGui.CloudHunterUI:Destroy() end
+-- Também verifica se há algum Model recém-criado na raiz do Workspace com posição alta
+for _, child in ipairs(Workspace:GetChildren()) do
+	if child:IsA("Model") and not skipNames[child.Name] then
+		local p = child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart")
+		if p and p.Position.Y > 500 then
+			table.insert(results, "MODEL: " .. child.Name .. " | Y=" .. math.floor(p.Position.Y))
+		end
+	end
+end
+
+if CoreGui:FindFirstChild("SkyCloudScan") then CoreGui.SkyCloudScan:Destroy() end
 local sg = Instance.new("ScreenGui", CoreGui)
-sg.Name = "CloudHunterUI"
+sg.Name = "SkyCloudScan"
 
 local lbl = Instance.new("TextLabel", sg)
-lbl.Size = UDim2.new(0, 540, 0, 340)
-lbl.Position = UDim2.new(0.5, -270, 0.18, 0)
-lbl.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
-lbl.TextColor3 = Color3.fromRGB(255, 220, 80)
+lbl.Size = UDim2.new(0, 560, 0, 340)
+lbl.Position = UDim2.new(0.5, -280, 0.18, 0)
+lbl.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
+lbl.TextColor3 = Color3.fromRGB(120, 220, 255)
 lbl.TextXAlignment = Enum.TextXAlignment.Left
 lbl.TextYAlignment = Enum.TextYAlignment.Top
 lbl.TextWrapped = true
 lbl.TextSize = 13
-lbl.Text = (#out > 0) and table.concat(out, "\n") or "Nenhuma nuvem/evento em SeaEvents, CutParts, PortalBack ou novas pastas."
+lbl.Text = (#results > 0) and table.concat(results, "\n") or "Nenhuma BasePart/Model dinamico acima de Y=500 fora das pastas padrao."
 
 local btn = Instance.new("TextButton", lbl)
 btn.Size = UDim2.new(0, 60, 0, 24)
