@@ -4,53 +4,91 @@ local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local LocalPlayer = Players.LocalPlayer
 
--- Configuração dos intervalos (em segundos) entre cada skill do Water Kung Fu
--- Ajuste esses valores se alguma skill estiver saindo cedo demais ou demorando
-local DELAY_Z_TO_X = 0.75 -- Tempo após o Z (Steam-Charged Fist) para soltar o X
-local DELAY_X_TO_C = 0.85 -- Tempo após o X (Deadly Shower) para soltar o C
-local COOLDOWN_COMBO = 1.5 -- Trava para evitar disparar duas vezes no mesmo aperto
+-- Ajuste os tempos entre as skills (em segundos) se precisar
+local DELAY_Z_TO_X = 0.70
+local DELAY_X_TO_C = 0.80
+local COOLDOWN_COMBO = 1.2
 
 local isComboRunning = false
 _G.WaterKungFuCombo = true
 
-local function HasWaterKungFuEquipped()
+-- Pega qualquer estilo de luta (Melee) equipado na mão, independente do idioma
+local function GetEquippedMeleeTool()
 	local char = LocalPlayer.Character
-	if not char then return false end
+	if not char then return nil end
 	local tool = char:FindFirstChildOfClass("Tool")
-	if tool and string.find(string.lower(tool.Name), "water kung fu") then
-		return true
+	if tool and (tool.ToolTip == "Melee" or tool:FindFirstChild("RemoteEvent") or tool:FindFirstChild("RemoteFunction")) then
+		return tool
 	end
-	return false
+	return tool
 end
 
-local function PressSkill(keyCode, holdTime)
+-- Dispara a tecla usando o método mais forte disponível no executor
+local function TriggerSkillKey(keyName, keyCode)
+	-- Método 1: keypress nativo do executor (ex: Delta, Arceus, Codex, Wave, etc.)
+	if type(keypress) == "function" and type(keyrelease) == "function" then
+		local keyCodesWin = { ["X"] = 0x58, ["C"] = 0x43, ["Z"] = 0x5A }
+		local vk = keyCodesWin[keyName]
+		if vk then
+			pcall(function()
+				keypress(vk)
+				task.wait(0.08)
+				keyrelease(vk)
+			end)
+		end
+	end
+
+	-- Método 2: VirtualInputManager (fallback)
 	pcall(function()
 		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
-		task.wait(holdTime or 0.08)
+		task.wait(0.08)
 		VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
 	end)
+
+	-- Método 3: Dispara o Remote interno da própria Tool na mão (garante execução mesmo se teclado virtual for bloqueado)
+	local tool = GetEquippedMeleeTool()
+	if tool then
+		for _, child in ipairs(tool:GetDescendants()) do
+			if child:IsA("RemoteEvent") then
+				pcall(function()
+					child:FireServer(keyName)
+				end)
+			elseif child:IsA("RemoteFunction") then
+				task.spawn(function()
+					pcall(function()
+						child:InvokeServer(keyName)
+					end)
+				end)
+			end
+		end
+	end
 end
 
-local function RunWaterKungFuCombo()
+local function RunCombo()
 	if isComboRunning or not _G.WaterKungFuCombo then return end
-	if not HasWaterKungFuEquipped() then return end
+
+	local tool = GetEquippedMeleeTool()
+	if not tool then
+		warn("[Combo] Nenhum estilo/arma equipado na mao!")
+		return
+	end
 
 	isComboRunning = true
-	print("[Water Kung Fu] Combo iniciado: Z -> X -> C")
+	print("[Combo] Disparando sequencia Z -> X -> C com:", tool.Name)
 
-	-- O próprio aperto do usuário já ativou o Z, então aguardamos a execução dele
+	-- O Z já foi apertado por você; aguarda a animação do Z terminar
 	task.wait(DELAY_Z_TO_X)
 
-	-- Dispara o X (Deadly Shower)
-	if _G.WaterKungFuCombo and HasWaterKungFuEquipped() then
-		PressSkill(Enum.KeyCode.X, 0.1)
+	if _G.WaterKungFuCombo and GetEquippedMeleeTool() then
+		print("[Combo] Soltando X...")
+		TriggerSkillKey("X", Enum.KeyCode.X)
 	end
 
 	task.wait(DELAY_X_TO_C)
 
-	-- Dispara o C (Heavy Water Punch)
-	if _G.WaterKungFuCombo and HasWaterKungFuEquipped() then
-		PressSkill(Enum.KeyCode.C, 0.1)
+	if _G.WaterKungFuCombo and GetEquippedMeleeTool() then
+		print("[Combo] Soltando C...")
+		TriggerSkillKey("C", Enum.KeyCode.C)
 	end
 
 	task.wait(COOLDOWN_COMBO)
@@ -58,13 +96,10 @@ local function RunWaterKungFuCombo()
 end
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	-- Ignora se estiver digitando no chat
-	if gameProcessed then return end
-	if not _G.WaterKungFuCombo then return end
-
+	if gameProcessed or not _G.WaterKungFuCombo then return end
 	if input.KeyCode == Enum.KeyCode.Z then
-		task.spawn(RunWaterKungFuCombo)
+		task.spawn(RunCombo)
 	end
 end)
 
-print("[Water Kung Fu] Script de combo carregado! Equipe o Water Kung Fu e aperte Z.")
+print("[Combo] Pronto! Equipe o Water Kung Fu e aperte Z.")
